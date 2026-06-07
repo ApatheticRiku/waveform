@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Waveform — Audio Visualizer</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0a0a0f;
+    --surface: rgba(20, 20, 35, 0.85);
+    --text: #e0e0e0;
+    --text-muted: #888;
+    --accent: #7c5cfc;
+    --accent-glow: rgba(124, 92, 252, 0.4);
+    --border: rgba(255, 255, 255, 0.08);
+    --slider-track: rgba(255, 255, 255, 0.15);
+    --shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    --radius: 14px;
+    --transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  :root.light {
+    --bg: #f4f4f8;
+    --surface: rgba(255, 255, 255, 0.88);
+    --text: #1a1a2e;
+    --text-muted: #666;
+    --accent: #6c4cf0;
+    --accent-glow: rgba(108, 76, 240, 0.25);
+    --border: rgba(0, 0, 0, 0.08);
+    --slider-track: rgba(0, 0, 0, 0.12);
+    --shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    height: 100dvh;
+    width: 100vw;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background var(--transition), color var(--transition);
+  }
+
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+  }
+
+  /* Floating UI Panel */
+  .panel {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--surface);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-shadow: var(--shadow);
+    z-index: 100;
+    transition: opacity var(--transition), transform var(--transition), background var(--transition), border var(--transition);
+  }
+
+  .panel.hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-50%) translateY(20px);
+  }
+
+  .panel-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .divider {
+    width: 1px;
+    height: 24px;
+    background: var(--border);
+    border-radius: 1px;
+    flex-shrink: 0;
+  }
+
+  /* Buttons */
+  .btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 16px;
+    transition: all var(--transition);
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+
+  .btn:active {
+    transform: scale(0.94);
+    transition: transform 0.1s;
+  }
+
+  .btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    box-shadow: 0 0 16px var(--accent-glow);
+  }
+
+  .btn.wide {
+    width: auto;
+    padding: 0 14px;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+  }
+
+  .btn-icon {
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  /* Mode label */
+  .mode-label {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    min-width: 72px;
+    text-align: center;
+    transition: color var(--transition);
+  }
+
+  /* Volume slider */
+  .volume-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .volume-icon {
+    font-size: 14px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 70px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--slider-track);
+    outline: none;
+    cursor: pointer;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--bg);
+    cursor: pointer;
+    box-shadow: 0 0 8px var(--accent-glow);
+    transition: transform 0.15s;
+  }
+
+  input[type="range"]::-webkit-slider-thumb:active {
+    transform: scale(1.2);
+  }
+
+  /* File input hidden */
+  #file-input {
+    display: none;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    top: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-120px);
+    background: var(--surface);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 20px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    box-shadow: var(--shadow);
+    z-index: 200;
+    pointer-events: none;
+    transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  }
+
+  .toast.show {
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* Vibecode button */
+  .vibecode-btn {
+    font-size: 11px;
+    opacity: 0.55;
+    transition: opacity var(--transition), background var(--transition);
+  }
+  .vibecode-btn:hover {
+    opacity: 1;
+  }
+
+  /* Vibecode popover */
+  .vibecode-popover {
+    position: fixed;
+    bottom: 100px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background: var(--surface);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 22px;
+    max-width: 420px;
+    width: calc(100vw - 40px);
+    box-shadow: var(--shadow);
+    z-index: 99;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-muted);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s, transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  }
+  .vibecode-popover.show {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  .vibecode-popover strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .vibecode-popover .vc-tagline {
+    margin-top: 8px;
+    font-style: italic;
+    color: var(--accent);
+    font-weight: 500;
+  }
+  .vibecode-popover .vc-close {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    padding: 4px;
+  }
+
+  /* Responsive */
+  @media (max-width: 700px) {
+    .panel {
+      gap: 6px;
+      padding: 10px 14px;
+      border-radius: 12px;
+    }
+    .btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .btn.wide {
+      padding: 0 10px;
+      font-size: 11px;
+    }
+    .mode-label {
+      font-size: 10px;
+      min-width: 56px;
+    }
+    input[type="range"] {
+      width: 48px;
+    }
+    .divider {
+      height: 18px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<!-- Hidden file input -->
+<input type="file" id="file-input" accept="audio/*">
+
+<!-- Floating UI Panel -->
+<div class="panel" id="panel">
+  <!-- Source buttons -->
+  <div class="panel-group">
+    <button class="btn wide" id="btn-mic" title="Microphone input">
+      <span class="btn-icon">🎤</span> Mic
+    </button>
+    <button class="btn wide" id="btn-file" title="Load audio file">
+      <span class="btn-icon">📁</span> File
+    </button>
+  </div>
+
+  <span class="divider"></span>
+
+  <!-- Play/Pause (for file playback) -->
+  <button class="btn" id="btn-play" title="Play / Pause" disabled>
+    <span class="btn-icon">▶️</span>
+  </button>
+
+  <span class="divider"></span>
+
+  <!-- Mode cycle -->
+  <button class="btn" id="btn-mode" title="Cycle visualization mode (M key)">
+    <span class="btn-icon">🎨</span>
+  </button>
+  <span class="mode-label" id="mode-label">Bars</span>
+
+  <span class="divider"></span>
+
+  <!-- Volume -->
+  <div class="volume-wrap">
+    <span class="volume-icon">🔊</span>
+    <input type="range" id="volume-slider" min="0" max="100" value="75" title="Volume">
+  </div>
+
+  <span class="divider"></span>
+
+  <!-- Theme toggle -->
+  <button class="btn" id="btn-theme" title="Toggle dark/light theme (T key)">🌓</button>
+
+  <!-- Fullscreen -->
+  <button class="btn" id="btn-fullscreen" title="Fullscreen (F key)">⛶</button>
+
+  <!-- Hide UI -->
+  <button class="btn" id="btn-hide-ui" title="Hide UI (H key)">👁️</button>
+
+  <span class="divider"></span>
+
+  <!-- Vibecoded badge -->
+  <button class="btn wide vibecode-btn" id="btn-vibecode" title="How this was made">
+    <span class="btn-icon">⚡</span> Vibecoded
+  </button>
+</div>
+
+<!-- Vibecode popover -->
+<div class="vibecode-popover" id="vibecode-popover">
+  <button class="vc-close" id="vc-close">✕</button>
+  <strong>⚡ Vibecoded</strong><br>
+  Built by a human & an LLM<br>
+  Model: DeepSeek-v4 (GitHub Copilot)<br>
+  Platform: VS Code Insiders<br>
+  Stack: HTML, CSS, JS — Web Audio API, Canvas 2D<br>
+  <div class="vc-tagline">~ prompt-driven, human-refined ~</div>
+</div>
+
+<script>
+// ─────────────────────────────────────
+// Waveform — Real-time Audio Visualizer
+// ─────────────────────────────────────
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+// ── DOM refs ─────────────────────────
+const panel        = document.getElementById('panel');
+const btnMic       = document.getElementById('btn-mic');
+const btnFile      = document.getElementById('btn-file');
+const btnPlay      = document.getElementById('btn-play');
+const btnMode      = document.getElementById('btn-mode');
+const modeLabel    = document.getElementById('mode-label');
+const volumeSlider = document.getElementById('volume-slider');
+const btnTheme     = document.getElementById('btn-theme');
+const btnFullscreen = document.getElementById('btn-fullscreen');
+const btnHideUI    = document.getElementById('btn-hide-ui');
+const btnVibecode  = document.getElementById('btn-vibecode');
+const vcPopover    = document.getElementById('vibecode-popover');
+const vcClose      = document.getElementById('vc-close');
+const fileInput    = document.getElementById('file-input');
+const toastEl      = document.getElementById('toast');
+
+// ── State ────────────────────────────
+const MODES = ['Bars', 'Waveform', 'Circular', 'Particles'];
+let modeIndex = 0;
+let audioCtx = null;
+let analyser = null;
+let sourceNode = null;       // MediaStreamSource or MediaElementSource
+let audioEl = null;          // HTMLAudioElement for file playback
+let gainNode = null;
+let isPlaying = false;
+let sourceType = null;       // 'mic' | 'file'
+let animId = null;
+let uiHidden = false;
+let toastTimer = null;
+
+// FFT
+const FFT_SIZE = 256;
+const bufferLength = FFT_SIZE / 2; // 128 frequency bins
+
+// Particle system
+const PARTICLE_COUNT = 120;
+let particles = [];
+
+// ── Resize ───────────────────────────
+function resize() {
+  // Cap pixel ratio at 1.5 to avoid 4x/9x pixel counts on HiDPI screens
+  const dpr = Math.min(devicePixelRatio, 1.5);
+  canvas.width = Math.floor(window.innerWidth * dpr);
+  canvas.height = Math.floor(window.innerHeight * dpr);
+  canvas.style.width = window.innerWidth + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ── Toast ────────────────────────────
+function toast(msg) {
+  if (toastTimer) clearTimeout(toastTimer);
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+}
+
+// ── Audio init helpers ───────────────
+async function ensureAudioContext() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = FFT_SIZE;
+    analyser.smoothingTimeConstant = 0.72;
+
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = volumeSlider.value / 100;
+    gainNode.connect(analyser);
+    // analyser → destination is connected only for file playback (not mic)
+  }
+  if (audioCtx.state === 'suspended') {
+    await audioCtx.resume();
+  }
+}
+
+function setVolume() {
+  if (gainNode) {
+    gainNode.gain.value = volumeSlider.value / 100;
+  }
+}
+
+function stopCurrentSource() {
+  if (sourceNode) {
+    try { sourceNode.disconnect(); } catch (e) { /* ignore */ }
+    sourceNode = null;
+  }
+  if (audioEl) {
+    audioEl.pause();
+    audioEl.src = '';
+    audioEl.load();
+    audioEl = null;
+  }
+  isPlaying = false;
+  sourceType = null;
+  updatePlayButton();
+  updateSourceButtons();
+}
+
+// ── Mic source ───────────────────────
+async function startMic() {
+  await ensureAudioContext();
+  stopCurrentSource();
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    sourceNode = audioCtx.createMediaStreamSource(stream);
+    sourceNode.connect(gainNode);
+    // Disconnect analyser from speakers — mic is visual-only
+    try { analyser.disconnect(); } catch (e) { /* ignore */ }
+    sourceType = 'mic';
+    isPlaying = true;
+    updatePlayButton();
+    updateSourceButtons();
+    toast('🎤 Live microphone active (visual only)');
+  } catch (err) {
+    console.error('Mic error:', err);
+    toast('⚠️ Microphone access denied');
+  }
+}
+
+// ── File source ──────────────────────
+function loadAudioFile(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+
+  ensureAudioContext().then(() => {
+    stopCurrentSource();
+
+    audioEl = new Audio();
+    audioEl.src = url;
+    audioEl.crossOrigin = 'anonymous';
+    audioEl.loop = false;
+
+    sourceNode = audioCtx.createMediaElementSource(audioEl);
+    sourceNode.connect(gainNode);
+
+    // Connect analyser → speakers for file playback
+    try { analyser.disconnect(); } catch (e) { /* ignore */ }
+    analyser.connect(audioCtx.destination);
+
+    sourceType = 'file';
+    updateSourceButtons();
+
+    audioEl.play().then(() => {
+      isPlaying = true;
+      updatePlayButton();
+      toast(`📁 ${file.name}`);
+    }).catch(err => {
+      console.error('Play error:', err);
+      toast('⚠️ Click play to start');
+    });
+
+    audioEl.addEventListener('ended', () => {
+      isPlaying = false;
+      updatePlayButton();
+    });
+  });
+}
+
+function togglePlay() {
+  if (sourceType !== 'file' || !audioEl) return;
+  if (isPlaying) {
+    audioEl.pause();
+    isPlaying = false;
+  } else {
+    audioEl.play().then(() => {
+      isPlaying = true;
+    }).catch(() => {});
+  }
+  updatePlayButton();
+}
+
+function updatePlayButton() {
+  const icon = btnPlay.querySelector('.btn-icon');
+  if (sourceType === 'file') {
+    btnPlay.disabled = false;
+    icon.textContent = isPlaying ? '⏸️' : '▶️';
+  } else if (sourceType === 'mic') {
+    btnPlay.disabled = true;
+    icon.textContent = '▶️';
+  } else {
+    btnPlay.disabled = true;
+    icon.textContent = '▶️';
+  }
+}
+
+function updateSourceButtons() {
+  btnMic.classList.toggle('active', sourceType === 'mic');
+  btnFile.classList.toggle('active', sourceType === 'file');
+}
+
+// ── Visualization modes ──────────────
+
+function getFreqData() {
+  const data = new Uint8Array(bufferLength);
+  if (analyser) {
+    analyser.getByteFrequencyData(data);
+  }
+  return data;
+}
+
+function getTimeData() {
+  const data = new Uint8Array(FFT_SIZE);
+  if (analyser) {
+    analyser.getByteTimeDomainData(data);
+  }
+  return data;
+}
+
+// Build a perceptually-spaced view of the linear spectrum.
+// Uses a power-curve (t^0.45) to allocate fewer bars to the bass
+// (where FFT bins are sparse) and more to the mids/highs (where
+// there's actual frequency resolution). This avoids the "multiple
+// bars moving identically" problem of pure log spacing.
+const MAP_FLOOR_HZ = 30;     // skip DC + subsonic rumble
+const MAP_CEIL_HZ  = 14000;  // most music sits below ~12-14kHz
+const MAP_POWER    = 0.45;   // <1 compresses bass, expands mids
+function buildLogBins(data, outBins) {
+  const out = new Uint8Array(outBins);
+  const sampleRate = audioCtx ? audioCtx.sampleRate : 48000;
+  const nyquist = sampleRate / 2;
+  const maxBin = Math.min(data.length, Math.floor(nyquist / (sampleRate / FFT_SIZE)));
+
+  const freqRange = Math.min(MAP_CEIL_HZ, nyquist) - MAP_FLOOR_HZ;
+
+  for (let i = 0; i < outBins; i++) {
+    // Power-curve: t^MAP_POWER compresses the low end
+    const t0 = Math.pow(i / outBins, MAP_POWER);
+    const t1 = Math.pow((i + 1) / outBins, MAP_POWER);
+    const fLow  = MAP_FLOOR_HZ + t0 * freqRange;
+    const fHigh = MAP_FLOOR_HZ + t1 * freqRange;
+
+    const binLow  = Math.max(1, Math.floor(fLow * FFT_SIZE / sampleRate));
+    const binHigh = Math.min(maxBin, Math.ceil(fHigh * FFT_SIZE / sampleRate));
+
+    if (binHigh <= binLow) {
+      const fCenter = Math.sqrt(fLow * fHigh);
+      const bin = Math.max(1, Math.min(maxBin, Math.round(fCenter * FFT_SIZE / sampleRate)));
+      out[i] = data[bin];
+    } else {
+      let sum = 0;
+      for (let b = binLow; b <= binHigh; b++) sum += data[b];
+      out[i] = sum / (binHigh - binLow + 1);
+    }
+  }
+  return out;
+}
+
+// Color helpers
+function freqColor(i, total, alpha = 1) {
+  // Cool blue (lows) → cyan → magenta (highs)
+  const t = i / total;
+  const r = Math.floor(80 + 175 * Math.pow(t, 1.5));
+  const g = Math.floor(60 + 140 * (1 - Math.abs(t - 0.5) * 2));
+  const b = Math.floor(255 - 100 * t);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function hslToRgba(h, s, l, a = 1) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r, g, b;
+  if (h < 60) { r = c; g = x; b = 0; }
+  else if (h < 120) { r = x; g = c; b = 0; }
+  else if (h < 180) { r = 0; g = c; b = x; }
+  else if (h < 240) { r = 0; g = x; b = c; }
+  else if (h < 300) { r = x; g = 0; b = c; }
+  else { r = c; g = 0; b = x; }
+  return `rgba(${Math.floor((r+m)*255)},${Math.floor((g+m)*255)},${Math.floor((b+m)*255)},${a})`;
+}
+
+// ── Mode 1: Bars ─────────────────────
+function drawBars(data) {
+  const w = canvas.width;
+  const h = canvas.height;
+  // Remap linear spectrum to perceptually-spaced log bins
+  const barCount = 96;
+  data = buildLogBins(data, barCount);
+  const barWidth = (w / barCount) * 1.6;
+  const gap = (w / barCount) * 0.4;
+  const maxHeight = h * 0.85;
+
+  for (let i = 0; i < barCount; i++) {
+    // Mild perceptual gamma so the highs read as loudly as the lows
+    const value = Math.pow(data[i] / 255, 0.85);
+    const barHeight = value * maxHeight;
+    const x = i * (barWidth + gap);
+    const y = h - barHeight;
+
+    // Gradient per bar
+    const grad = ctx.createLinearGradient(x, h, x, y);
+    const colorLow = freqColor(i, barCount, 0.85);
+    const colorHigh = freqColor(i, barCount, 1);
+    grad.addColorStop(0, colorLow);
+    grad.addColorStop(1, colorHigh);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(x, y, barWidth, barHeight, [4, 4, 0, 0]);
+    ctx.fill();
+
+    // Glow top
+    ctx.fillStyle = colorHigh;
+    ctx.beginPath();
+    ctx.roundRect(x, y - 2, barWidth, 4, 2);
+    ctx.fill();
+  }
+}
+
+// ── Mode 2: Waveform ─────────────────
+function drawWaveform(data) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const midY = h / 2;
+
+  // Glow layers (reduced from 4 to 2 for lower GPU load)
+  for (let layer = 1; layer >= 0; layer--) {
+    ctx.beginPath();
+    const alpha = 0.12 + layer * 0.08;
+    const lineW = 1 + layer * 3;
+    ctx.strokeStyle = `rgba(124,92,252,${alpha})`;
+    ctx.lineWidth = lineW;
+    ctx.lineJoin = 'round';
+
+    const sliceWidth = w / data.length;
+    for (let i = 0; i < data.length; i++) {
+      const v = (data[i] / 128.0) - 1.0;
+      const y = midY + v * midY * 0.9;
+      const x = i * sliceWidth;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // Main bright line
+  ctx.beginPath();
+  ctx.strokeStyle = '#c4b5fd';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(124,92,252,0.5)';
+  ctx.shadowBlur = 6;
+
+  const sliceWidth = w / data.length;
+  for (let i = 0; i < data.length; i++) {
+    const v = (data[i] / 128.0) - 1.0;
+    const y = midY + v * midY * 0.9;
+    const x = i * sliceWidth;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+
+// ── Mode 3: Circular ─────────────────
+function drawCircular(data) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w / 2;
+  const cy = h / 2;
+  const maxRadius = Math.min(w, h) * 0.42;
+  const innerRadius = maxRadius * 0.15;
+  // Remap linear spectrum to perceptually-spaced log bins
+  const barCount = 128;
+  data = buildLogBins(data, barCount);
+  const angleStep = (Math.PI * 2) / barCount;
+
+  for (let i = 0; i < barCount; i++) {
+    const value = Math.pow(data[i] / 255, 0.85);
+    const angle = i * angleStep - Math.PI / 2;
+    const barLen = innerRadius + value * (maxRadius - innerRadius);
+    const barW = angleStep * maxRadius * 0.7;
+
+    const x1 = cx + Math.cos(angle) * innerRadius;
+    const y1 = cy + Math.sin(angle) * innerRadius;
+    const x2 = cx + Math.cos(angle) * barLen;
+    const y2 = cy + Math.sin(angle) * barLen;
+
+    const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+    grad.addColorStop(0, freqColor(i, barCount, 0.6));
+    grad.addColorStop(1, freqColor(i, barCount, 1));
+
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = barW;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  // Center dot
+  ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerRadius * 0.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// ── Mode 4: Particles ────────────────
+function initParticles() {
+  particles = [];
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    particles.push({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      vx: (Math.random() - 0.5) * 0.6,
+      vy: (Math.random() - 0.5) * 0.6,
+      baseSize: 1.5 + Math.random() * 3.5,
+      size: 1.5 + Math.random() * 3.5,
+      hue: Math.random() * 360,
+      band: Math.random(), // 0=bass, 0.5=mid, 1=treble
+    });
+  }
+}
+initParticles();
+
+function drawParticles(data) {
+  // Remap to log bins so bass/mid/treble correspond to musical bands
+  const logBins = buildLogBins(data, 128);
+  // Use musical-band cutoffs: bass ≤250Hz, mid ≤2kHz, treble >2kHz
+  const freqRange = Math.min(MAP_CEIL_HZ, (audioCtx ? audioCtx.sampleRate : 48000) / 2) - MAP_FLOOR_HZ;
+
+  const bassEnd = Math.floor(Math.pow((250 - MAP_FLOOR_HZ) / freqRange, 1 / MAP_POWER) * logBins.length);
+  const midEnd  = Math.floor(Math.pow((2000 - MAP_FLOOR_HZ) / freqRange, 1 / MAP_POWER) * logBins.length);
+
+  let bassSum = 0, midSum = 0, trebSum = 0;
+  for (let i = 0; i < bassEnd; i++) bassSum += logBins[i];
+  for (let i = bassEnd; i < midEnd; i++) midSum += logBins[i];
+  for (let i = midEnd; i < logBins.length; i++) trebSum += logBins[i];
+  const bassAvg = bassSum / Math.max(1, bassEnd) / 255;
+  const midAvg  = midSum / Math.max(1, midEnd - bassEnd) / 255;
+  const trebAvg = trebSum / Math.max(1, logBins.length - midEnd) / 255;
+
+  const w = canvas.width;
+  const h = canvas.height;
+
+  for (const p of particles) {
+    // Determine which band drives this particle
+    let drive;
+    if (p.band < 0.33) drive = bassAvg;
+    else if (p.band < 0.66) drive = midAvg;
+    else drive = trebAvg;
+
+    // Size driven by band energy
+    p.size = p.baseSize + drive * 8;
+
+    // Speed driven by energy
+    const speed = 0.3 + drive * 2.5;
+    p.vx += ((Math.random() - 0.5) * 0.3) * drive;
+    p.vy += ((Math.random() - 0.5) * 0.3) * drive;
+
+    // Clamp velocity
+    const mag = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+    if (mag > speed) {
+      p.vx = (p.vx / mag) * speed;
+      p.vy = (p.vy / mag) * speed;
+    }
+
+    p.x += p.vx;
+    p.y += p.vy;
+
+    // Wrap around
+    if (p.x < -20) p.x = w + 20;
+    if (p.x > w + 20) p.x = -20;
+    if (p.y < -20) p.y = h + 20;
+    if (p.y > h + 20) p.y = -20;
+
+    // Color: hue shifts with band energy
+    const hueShift = drive * 60;
+    const hue = (p.hue + hueShift) % 360;
+    const lightness = 0.5 + drive * 0.3;
+
+    ctx.fillStyle = hslToRgba(hue, 0.9, lightness, 0.7 + drive * 0.3);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// ── Render loop ──────────────────────
+let frameSkip = 0;
+const FRAME_SKIP_MAX = 1; // render every 2nd frame → ~30fps effective
+let renderRunning = true;
+
+function render() {
+  if (!renderRunning) return;
+  animId = requestAnimationFrame(render);
+
+  frameSkip++;
+  if (frameSkip <= FRAME_SKIP_MAX) return;
+  frameSkip = 0;
+
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Clear
+  const isLight = document.documentElement.classList.contains('light');
+  ctx.fillStyle = isLight ? 'rgba(244,244,248,0.25)' : 'rgba(10,10,15,0.25)';
+  ctx.fillRect(0, 0, w, h);
+
+  const freqData = getFreqData();
+  const timeData = getTimeData();
+
+  switch (modeIndex) {
+    case 0: drawBars(freqData); break;
+    case 1: drawWaveform(timeData); break;
+    case 2: drawCircular(freqData); break;
+    case 3: drawParticles(freqData); break;
+  }
+}
+
+// ── Mode switching ───────────────────
+function setMode(index) {
+  modeIndex = ((index % MODES.length) + MODES.length) % MODES.length;
+  modeLabel.textContent = MODES[modeIndex];
+  if (modeIndex === 3) initParticles();
+}
+
+function cycleMode() {
+  setMode(modeIndex + 1);
+}
+
+// ── Theme ────────────────────────────
+function toggleTheme() {
+  document.documentElement.classList.toggle('light');
+}
+
+// ── Fullscreen ───────────────────────
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  } else {
+    document.exitFullscreen();
+  }
+}
+
+// ── Hide UI ──────────────────────────
+function toggleUI() {
+  uiHidden = !uiHidden;
+  panel.classList.toggle('hidden', uiHidden);
+  btnHideUI.querySelector('.btn-icon').textContent = uiHidden ? '👁️‍🗨️' : '👁️';
+}
+
+function showUI() {
+  if (!uiHidden) return;
+  uiHidden = false;
+  panel.classList.remove('hidden');
+  btnHideUI.querySelector('.btn-icon').textContent = '👁️';
+}
+
+// Global: any key (except H) or click reveals UI when hidden
+document.addEventListener('keydown', (e) => {
+  if (uiHidden && e.key.toLowerCase() !== 'h') showUI();
+});
+
+document.addEventListener('click', (e) => {
+  if (uiHidden && e.target !== btnHideUI && !btnHideUI.contains(e.target)) showUI();
+});
+
+// ── Event listeners ──────────────────
+btnMic.addEventListener('click', startMic);
+
+btnFile.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (file) loadAudioFile(file);
+});
+
+btnPlay.addEventListener('click', togglePlay);
+
+btnMode.addEventListener('click', cycleMode);
+
+volumeSlider.addEventListener('input', setVolume);
+
+btnTheme.addEventListener('click', toggleTheme);
+
+btnFullscreen.addEventListener('click', toggleFullscreen);
+
+btnHideUI.addEventListener('click', toggleUI);
+
+// Vibecode popover
+btnVibecode.addEventListener('click', () => {
+  vcPopover.classList.toggle('show');
+});
+vcClose.addEventListener('click', () => {
+  vcPopover.classList.remove('show');
+});
+// Close popover when clicking outside
+document.addEventListener('click', (e) => {
+  if (!vcPopover.contains(e.target) && e.target !== btnVibecode && !btnVibecode.contains(e.target)) {
+    vcPopover.classList.remove('show');
+  }
+});
+
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  // Ignore if typing in an input
+  if (e.target.tagName === 'INPUT') return;
+
+  switch (e.key.toLowerCase()) {
+    case 'm': cycleMode(); break;
+    case 't': toggleTheme(); break;
+    case 'f': toggleFullscreen(); break;
+    case 'h': toggleUI(); break;
+    case ' ': 
+      e.preventDefault();
+      if (sourceType === 'file') togglePlay();
+      break;
+    case 'arrowleft':
+      setMode(modeIndex - 1);
+      break;
+    case 'arrowright':
+      setMode(modeIndex + 1);
+      break;
+  }
+});
+
+// Drag & drop files
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+});
+
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const file = e.dataTransfer.files[0];
+  if (file && file.type.startsWith('audio/')) {
+    loadAudioFile(file);
+  } else if (file) {
+    toast('⚠️ Please drop an audio file (MP3, WAV, OGG)');
+  }
+});
+
+// ── Start ────────────────────────────
+updatePlayButton();
+updateSourceButtons();
+setMode(0);
+render();
+
+// Pause render loop when tab is hidden to save CPU/GPU
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    renderRunning = false;
+    if (animId) cancelAnimationFrame(animId);
+  } else {
+    renderRunning = true;
+    render();
+  }
+});
+
+// Auto-start mic on first user interaction if nothing loaded
+let autoStarted = false;
+document.addEventListener('click', function autoStart() {
+  if (autoStarted) return;
+  // Don't auto-start; user picks source
+  autoStarted = true;
+}, { once: false });
+
+console.log('🎵 Waveform ready — Press M to cycle modes, T for theme, F for fullscreen, H to hide UI');
+console.log('   Click 🎤 Mic for live input or 📁 File to load audio');
+</script>
+
+</body>
+</html>
